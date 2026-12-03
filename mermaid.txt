@@ -418,7 +418,7 @@ flowchart TD
     class n_r0 route
     n_r1{"Clear which device<br/>the patient means?"}
     class n_r1 dec
-    n_r1_R["Clarify using the persona: #quot;the charger you place<br/>over your implant, or your remote?#quot; (CHG-14)"]
+    n_r1_R["Clarify using the persona: the charger you place<br/>over your implant, or your remote? (CHG-14)"]
     n_r2{"Primary cell patient asking<br/>to charge the implant?"}
     class n_r2 dec
     n_r2_R["Explain this implant doesn't need charging<br/>offer remote-charging help instead (CHG-15)"]
@@ -604,15 +604,15 @@ flowchart TD
 ===== GERI_p11_Flows_F_resolution =====
 %% Resolution check and close
 flowchart TD
-    n_r0(["Troubleshooting finished<br/>(patient may say #quot;thanks#quot; first: still ask Q1, RES-08)"])
+    n_r0(["Troubleshooting finished<br/>(patient may say thanks first: still ask Q1, RES-08)"])
     class n_r0 route
     n_r1{"Q1: Did this resolve<br/>your issue?"}
     class n_r1 dec
-    n_r1_L["Close: #quot;If you need anything, call us<br/>at 866-360-4747#quot; · Events + TrackWise no.<br/>Q2 not asked (RES-01)<br/>new question → new intent (RES-09)"]
+    n_r1_L["Close: If you need anything, call us<br/>at 866-360-4747 · Events + TrackWise no.<br/>Q2 not asked (RES-01)<br/>new question → new intent (RES-09)"]
     class n_r1_L ok
     n_r1_R["No reply → re-ask after X, up to 3 times<br/>then Patient Care (RES-05, RES-06)"]
     class n_r1_R self
-    n_r2{"Partly resolved?<br/>(#quot;kind of, it beeps less#quot;)"}
+    n_r2{"Partly resolved?<br/>(kind of, it beeps less)"}
     class n_r2 dec
     n_r2_R["Offer the next approved step<br/>then ask Q1 again (RES-07)"]
     n_r3{"Q2: Would you like<br/>a call about this?"}
