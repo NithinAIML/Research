@@ -1,0 +1,86 @@
+flowchart TB
+    subgraph L0["GERI Proactive · IPG insight pipeline"]
+        direction LR
+        ipg["IPG telemetry"] --> kds["Kinesis"] --> feat["Feature jobs λ"] --> rules["Rules engine<br/>Step Functions"] --> sched["Scheduler<br/>quiet hours · caps"] --> comp["Proactive composer<br/>approved templates"]
+    end
+
+    subgraph L1["Channels · one GERI number"]
+        direction LR
+        patient(["Patient<br/>SMS or call"]) --> sms["End User Messaging<br/>SMS · STOP"] --> adapter["Channel adapter λ<br/>consent · de-dupe"]
+        patient --> voice["Amazon Connect<br/>voice"] --> adapter
+    end
+
+    subgraph L2["GERI agent · Bedrock AgentCore Runtime + LangGraph supervisor"]
+        direction LR
+        safety["① Safety guard"] --> identity["② Identity<br/>phone + DOB"] --> persona["③ Persona"] --> triage["④ Triage"] --> trouble["⑤ Troubleshooters"] --> knowledge["⑥ Knowledge agent"] --> validator["⑦ Output validator"] --> resolve["⑧ Resolution<br/>Q1 · Q2"] --> router["⑨ Router & handoff"]
+    end
+
+    subgraph L3["Models · agent services · gateway · state"]
+        direction LR
+        bedrock["Amazon Bedrock<br/>Claude Haiku · Sonnet<br/>Guardrails · Titan Embed"]
+        acs["AgentCore services<br/>Memory · Identity · Policy<br/>Observability · Evaluations"]
+        gw["AgentCore Gateway (MCP)<br/>Cedar policy · OAuth"]
+        state["Operational state<br/>Aurora · DynamoDB · ElastiCache<br/>S3 Object Lock audit"]
+        pc(["BSC Patient Care team"])
+    end
+
+    subgraph L4["Tool layer · Lambda / ECS"]
+        direction LR
+        tpat["Patient & Case API λ"]
+        trep["Rep routing λ"]
+        tcomp["Complaint API λ"]
+        tipg["IPG insights λ"]
+        tret["Retrieval API (ECS)"]
+        ingest["Content ingestion<br/>AEM · SharePoint · YouTube · web"]
+    end
+
+    subgraph L5["BSC systems & retrieval data"]
+        direction LR
+        sf["Salesforce<br/>system of record"]
+        armor["Armor app<br/>field reps"]
+        tw["TrackWise · ECN → GCMS"]
+        ipgp["IPG platform"]
+        chroma["Chroma vector DB<br/>ECS Fargate + EFS"]
+    end
+
+    subgraph L6["Events, analytics & Platform API"]
+        direction LR
+        eb["EventBridge<br/>events from all agents"] --> fh["Firehose"] --> lake["S3 lakehouse<br/>Glue · Lake Formation"]
+        appflow["AppFlow"] --> lake
+        lake --> ath["Athena / Redshift"] --> qs["QuickSight dashboards"]
+        ath --> api["Platform API v1<br/>+ event subscriptions"]
+    end
+
+    gov["Security & ops: KMS · Secrets Manager · IAM · CloudTrail · CloudWatch · GuardDuty · Security Hub · CI/CD with eval gates"]
+
+    comp -- "proactive message" --> knowledge
+    adapter --> safety
+    resolve -- "reply" --> adapter
+    triage -- "LLM calls" --> bedrock
+    persona -.-> acs
+    trouble -- "tool calls" --> gw
+    resolve -.-> state
+    router -- "handoff" --> pc
+    gw --> tpat
+    gw --> trep
+    gw --> tcomp
+    gw --> tipg
+    gw --> tret
+    tpat --> sf
+    trep --> armor
+    tcomp --> tw
+    tipg --> ipgp
+    tret --> chroma
+    ingest --> chroma
+    sf --> appflow
+
+    classDef ch fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ag fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef grey fill:#F1F3F4,stroke:#5F6368,color:#202124
+    class patient,sms,voice,adapter ch
+    class safety ae
+    class identity,persona,triage,trouble,knowledge,validator,resolve,router ag
+    class ipg,kds,feat,rules,sched,comp pro
+    class gov grey
