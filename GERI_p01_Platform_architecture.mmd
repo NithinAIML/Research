@@ -1,0 +1,169 @@
+---
+title: "BS AI Platform · GERI — AWS Reference Architecture (v0.2)"
+---
+flowchart LR
+    subgraph n_g_act["Patients & BSC teams"]
+        n_patient["Patient<br/>(SMS or call)"]
+        n_pcare["BSC Patient Care<br/>specialists"]
+        n_reps["Field reps<br/>(Armor app)"]
+    end
+    subgraph n_g_aws["AWS Cloud · BS production account (us-east-1, multi-AZ) · AWS BAA"]
+        subgraph n_g_in["One GERI number"]
+            n_eum["End User Messaging<br/>SMS · 10DLC · STOP"]
+            n_connect["Amazon Connect<br/>voice · speech · transfer"]
+        end
+        subgraph n_g_vpc["VPC · private subnets · PHI zone (VPC endpoints / PrivateLink only)"]
+            n_eb["Amazon EventBridge · geri-event-bus<br/>message.received · identity.failed · persona.assigned · intent.classified · ae.detected · handoff.created · resolution.recorded · proactive.trigger · reply.sent"]
+            n_ingest["Channel adapter λ<br/>consent · STOP · de-dupe"]
+            subgraph n_g_rt["Bedrock AgentCore Runtime · GERI agent (LangGraph) · microVM per session"]
+                n_sup["LangGraph supervisor · state machine · checkpoint after every node · interrupt() for humans"]
+                n_safety["① Safety guard<br/>AE · crisis · PHI"]
+                n_identity["② Identity check<br/>Salesforce: phone + DOB"]
+                n_persona["③ Persona & context<br/>IPG · remote · charger"]
+                n_triage["④ Triage / intent<br/>5 intents · part names"]
+                n_ae["AE / complaint intake<br/>TrackWise · ECN (future)"]
+                n_validator["⑦ Output validator<br/>approved content only"]
+                n_knowledge["⑥ Knowledge agent<br/>Retrieval API (Chroma)"]
+                subgraph n_g_res["⑤ Troubleshooters"]
+                    n_res0["Charging"]
+                    n_res1["Remote control"]
+                    n_res2["Therapy (how-to)"]
+                    n_res3["Administrative"]
+                end
+                n_router["⑨ Router & handoff<br/>hours-aware routing"]
+                n_resolve["⑧ Resolution check<br/>Q1 resolved? Q2 call?"]
+                n_timer["No-reply timer<br/>re-ask ×3 → Patient Care"]
+                n_consent["Consent & frequency<br/>quiet hours · caps"]
+                n_pcomp["Proactive composer<br/>approved templates"]
+            end
+            subgraph n_g_br["Amazon Bedrock (models & safety)"]
+                n_haiku["Claude Haiku<br/>safety · triage"]
+                n_sonnet["Claude Sonnet<br/>conversation"]
+                n_guard["Guardrails<br/>PII · denied topics"]
+                n_embed["Titan Embed v2<br/>+ rerank model"]
+            end
+            subgraph n_g_acs["AgentCore services"]
+                n_acs0["Memory"]
+                n_acs1["Identity"]
+                n_acs2["Observability"]
+                n_acs3["Evaluations"]
+                n_acs4["Policy (Cedar)"]
+                n_acs5["Versions · endpoints"]
+            end
+            subgraph n_g_tools["Tool & data access layer (MCP)"]
+                n_gw["AgentCore Gateway · MCP endpoint<br/>Cedar policy per agent · OAuth via Identity"]
+                n_t0["Patient API λ (identity · persona)"]
+                n_t1["Case · Task · Event API λ"]
+                n_t2["Rep routing API λ (Armor)"]
+                n_t3["IPG insights API λ"]
+                n_t4["Complaint API λ (TrackWise · ECN)"]
+                n_t5["Partner API λ (SunMed)"]
+                n_t6["Retrieval API (ECS)"]
+            end
+            subgraph n_g_state["Operational state (encrypted with KMS CMKs)"]
+                n_aurora["Aurora PostgreSQL<br/>checkpoints · transcripts"]
+                n_ddb["DynamoDB<br/>consent · hours · timers"]
+                n_redis["ElastiCache<br/>session cache"]
+                n_audit["S3 Object Lock<br/>immutable audit log"]
+                n_lib["S3 approved library<br/>versioned content"]
+            end
+            subgraph n_g_data["Device data & retrieval"]
+                n_ipg["IPG telemetry<br/>platform"]
+                n_chroma["Chroma vector DB<br/>ECS Fargate + EFS"]
+                n_ingestbox["Content ingestion (page 2)<br/>AEM · SharePoint<br/>YouTube · websites<br/>changed chunks only"]
+            end
+        end
+        subgraph n_g_an["Data & analytics · lakehouse (de-identified zone for BI)"]
+            n_firehose["Data Firehose<br/>all events"]
+            n_lake["S3 lakehouse<br/>raw · curated · de-id"]
+            n_glue["Glue Catalog +<br/>Lake Formation"]
+            n_athena["Athena / Redshift<br/>Serverless"]
+            n_appflow["Amazon AppFlow<br/>Salesforce → lake"]
+        end
+        subgraph n_g_pro["GERI Proactive · IPG insight pipeline (deterministic, versioned rules)"]
+            n_sched["EventBridge Scheduler<br/>quiet hours · caps"]
+            n_rules["Rules engine<br/>Step Functions"]
+            n_fstore["Feature store<br/>(DynamoDB)"]
+            n_feat["Feature jobs λ<br/>charge · OFF · impedance"]
+            n_kds["Kinesis Data Streams<br/>IPG telemetry"]
+            n_ipgsrc["IPG platform<br/>(device syncs)"]
+        end
+        subgraph n_g_api["Platform API & consumption layer (contract-first: OpenAPI · AsyncAPI · versioned v1)"]
+            n_papi["Platform API v1<br/>OAuth2 · mTLS · usage plans"]
+            n_subs["Event subscriptions<br/>API destinations · webhooks"]
+            n_qs["QuickSight<br/>KPI & safety dashboards"]
+            n_sm["SageMaker<br/>future ML / insights"]
+            n_portal["Developer portal<br/>OpenAPI · AsyncAPI specs · sandbox with synthetic patients"]
+            n_dprod["Data products (Lake Formation shares)<br/>intents · containment · AE capture · persona trends"]
+        end
+        subgraph n_g_gov["Security, compliance & operations (cross-cutting)"]
+            n_kms["KMS CMKs<br/>encryption"]
+            n_sec["Secrets Manager"]
+            n_iam["IAM Identity Center<br/>+ Cognito (staff SSO)"]
+            n_trail["CloudTrail<br/>API audit"]
+            n_cw["CloudWatch + OTel<br/>traces · quality alarms"]
+            n_gd["GuardDuty"]
+            n_sh["Security Hub<br/>HIPAA controls"]
+            n_cp["CodePipeline<br/>CI/CD + eval gates"]
+            n_cfg["AWS Config<br/>conformance packs"]
+        end
+    end
+    subgraph n_g_ext["BSC enterprise / SaaS"]
+        n_sf["Salesforce<br/>patients · devices<br/>cases · tasks · Events<br/>system of record"]
+        n_armor["Armor app<br/>field rep routing"]
+        n_tw["TrackWise · ECN → GCMS<br/>complaint handling"]
+        n_sunmed["SunMed / partner APIs<br/>supplies"]
+    end
+    n_patient <-->|"R1 SMS"| n_eum
+    n_patient <-->|"R1 call"| n_connect
+    n_connect -.->|"warm transfer (business hours)"| n_pcare
+    n_eum <-->|"R2"| n_ingest
+    n_connect <-->|"R2"| n_ingest
+    n_ingest -->|"R3"| n_safety
+    n_ingest -.-> n_eb
+    n_safety --> n_identity
+    n_identity --> n_persona
+    n_persona --> n_triage
+    n_safety -.-> n_ae
+    n_ae -.-> n_router
+    n_identity -.->|"no match"| n_router
+    n_persona -.->|"trial · not implanted"| n_router
+    n_triage --> n_g_res
+    n_g_res --> n_knowledge
+    n_knowledge --> n_validator
+    n_validator --> n_resolve
+    n_resolve -->|"R9 reply"| n_ingest
+    n_resolve -->|"call requested"| n_router
+    n_resolve --> n_timer
+    n_sup -.->|"MCP tool calls (SigV4 · OAuth)"| n_gw
+    n_g_rt --> n_g_br
+    n_g_rt --> n_g_acs
+    n_t0 --> n_sf
+    n_t1 --> n_sf
+    n_t2 --> n_armor
+    n_t3 --> n_ipg
+    n_t4 --> n_tw
+    n_t5 --> n_sunmed
+    n_t6 --> n_chroma
+    n_ingestbox --> n_chroma
+    n_ipgsrc -->|"P1"| n_kds
+    n_kds -->|"P2"| n_feat
+    n_feat -->|"P3"| n_fstore
+    n_fstore -->|"P4"| n_rules
+    n_rules -->|"P5"| n_sched
+    n_sched -->|"P6"| n_consent
+    n_consent --> n_pcomp
+    n_pcomp -->|"P7"| n_knowledge
+    n_eb -->|"A1"| n_firehose
+    n_firehose --> n_lake
+    n_appflow -.->|"A2 Salesforce data"| n_lake
+    n_lake --> n_glue
+    n_glue -->|"A3"| n_athena
+    n_g_an --> n_g_api
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef aws fill:#FFFFFF,stroke:#232F3E,color:#202124

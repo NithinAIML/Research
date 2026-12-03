@@ -1,0 +1,43 @@
+---
+title: "Persona routing"
+---
+flowchart TD
+    n_r0(["Identity confirmed"])
+    class n_r0 route
+    n_r1["Pull Salesforce data<br/>implanted IPG · remote & charger types · implant date / stage"]
+    n_r2{"Record complete<br/>and consistent?"}
+    class n_r2 dec
+    n_r2_R["Ask one clarifying question about the device<br/>flag the record for Patient Care to update<br/>still conflicting → generic content or PC (PER-05, PER-06)"]
+    n_r3{"Implanted<br/>patient?"}
+    class n_r3 dec
+    n_r3_L["Olivia Other (pre-implant)<br/>BSC website + Patient Care<br/>866-360-4747 (PER-02)"]
+    class n_r3_L self
+    n_r4{"Trial<br/>phase?"}
+    class n_r4 dec
+    n_r4_L["Terry Trial → field rep now<br/>via Armor (Salesforce fallback) (PER-03)<br/>safety signal → AE path first (PER-04)"]
+    class n_r4_L route
+    n_r5{"Explanted, revision or<br/>record out of date?"}
+    class n_r5 dec
+    n_r5_R["Route to Patient Care or rep<br/>flag the record (PER-08, PER-09)"]
+    class n_r5_R route
+    n_r6["Load device context (PER-01, PER-07)<br/>Rick Rechargeable · Peter Primary Cell · Regina Go"]
+    n_r7["Continue → triage (pages 7–10)"]
+    class n_r7 ok
+    n_r0 --> n_r1
+    n_r1 --> n_r2
+    n_r2 -->|"no"| n_r2_R
+    n_r2 -->|"yes"| n_r3
+    n_r3 -->|"no"| n_r3_L
+    n_r3 -->|"yes"| n_r4
+    n_r4 -->|"yes"| n_r4_L
+    n_r4 -->|"no"| n_r5
+    n_r5 -->|"yes"| n_r5_R
+    n_r5 -->|"no"| n_r6
+    n_r6 --> n_r7
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef aws fill:#FFFFFF,stroke:#232F3E,color:#202124

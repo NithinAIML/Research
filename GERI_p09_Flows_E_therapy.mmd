@@ -1,0 +1,32 @@
+---
+title: "Intent: Therapy"
+---
+flowchart TD
+    n_r0(["Triage: Therapy"])
+    class n_r0 route
+    n_r1{"Stimulation feels<br/>different or uncomfortable?"}
+    class n_r1 dec
+    n_r1_R["Show how to turn it down or off first<br/>then safety screen: AE path or PC (THR-08)"]
+    class n_r1_R ae
+    n_r2{"Asking for advice?<br/>which setting · how high ·<br/>not helping my pain"}
+    class n_r2 dec
+    n_r2_R["No advice or dosing: offer how-to if useful<br/>route to Patient Care or rep (THR-05, 06, 07)"]
+    class n_r2_R route
+    n_r3["How-to: stimulation up / down / off · change program<br/>adjust areas · change, leave or return to a schedule<br/>(THR-01…04)"]
+    n_r4["Step by step on the patient's own remote"]
+    n_r5["→ Resolution check (page 11)"]
+    class n_r5 ok
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_R
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 --> n_r4
+    n_r4 --> n_r5
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef aws fill:#FFFFFF,stroke:#232F3E,color:#202124

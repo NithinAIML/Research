@@ -1,0 +1,83 @@
+---
+title: "GERI content pipeline — detect changes, re-embed only what changed, retrieve persona-filtered approved answers"
+---
+flowchart LR
+    subgraph n_g_src["Content sources (approved)"]
+        n_yt["YouTube · BSC channel<br/>instructional videos<br/>with chapter timestamps"]
+        n_aem["Adobe Experience Manager<br/>(Cloud Service)<br/>mySCS articles · videos · web"]
+        n_sp["SharePoint Online<br/>eIFUs · patient handbooks<br/>product e-labeling"]
+        n_web["Public BSC web pages<br/>not managed in AEM<br/>crawled via sitemap"]
+    end
+    subgraph n_g_det["Change detection"]
+        n_d_yt["Scheduled poller λ (daily)<br/>YouTube Data API: new videos,<br/>changed titles / chapters"]
+        n_d_aem["Adobe I/O Events<br/>publish · unpublish · update<br/>+ nightly AEM API reconcile"]
+        n_d_sp["Microsoft Graph<br/>delta query (nightly)<br/>+ change notifications"]
+        n_d_web["Sitemap poller λ (daily)<br/>lastmod · ETag<br/>· content hash"]
+    end
+    n_ebc["EventBridge<br/>content.changed<br/>+ nightly full<br/>reconcile"]
+    subgraph n_g_sfn["AWS Step Functions · ingestion workflow (runs per changed item)"]
+        n_s1["1 · Fetch<br/>only items flagged changed<br/>raw copy → S3 raw"]
+        n_s2["2 · Diff vs manifest<br/>new · changed · deleted<br/>unchanged → skip"]
+        n_s3["3 · Parse<br/>PDF: Textract layout<br/>HTML → Markdown<br/>video: chapters + captions"]
+        n_s4["4 · Approval gate<br/>MLR-approved · not expired<br/>else hold for review"]
+        n_s5["5 · Chunk (structure-aware)<br/>labeling: section + page<br/>article: heading<br/>video: chapter (≈ 45 s)"]
+        n_s6["6 · Enrich metadata<br/>persona fit: model · RC / PC<br/>remote · charger · intent<br/>part-name synonyms"]
+        n_s7["7 · Embed changed chunks<br/>Titan Text Embeddings v2<br/>chunk_hash skips the rest"]
+        n_s8["8 · Index in Chroma<br/>upsert new / changed<br/>delete removed chunk IDs"]
+        n_s9["9 · Update manifest<br/>versions · hashes · counts<br/>publish content.indexed"]
+        n_s10["10 · Retrieval regression<br/>golden questions must<br/>still pass, else alert"]
+        n_ilam["Lambda<br/>fetch · diff · chunk"]
+        n_itex["Amazon Textract<br/>PDF layout · tables"]
+        n_itra["Amazon Transcribe<br/>captions fallback"]
+        n_ibed["Bedrock<br/>Titan Embed · Haiku tags"]
+        n_review["Human review queue<br/>content owners · MLR<br/>held or low-confidence tags"]
+    end
+    subgraph n_g_sto["Content stores (in VPC)"]
+        n_raw["S3 raw<br/>source snapshots"]
+        n_libr["S3 approved library<br/>versioned chunks + metadata"]
+        n_man["DynamoDB manifest<br/>doc + chunk registry"]
+        n_chr["Chroma on ECS Fargate<br/>EFS-backed collection"]
+        n_snap["S3 snapshots<br/>rebuild Chroma anytime"]
+    end
+    subgraph n_g_ret["Online retrieval · Retrieval API (ECS)"]
+        n_r0["Knowledge agent (GERI runtime)<br/>question + persona + intent"]
+        n_r1["a · Rewrite the question<br/>lay words → part names (puck → charger)<br/>split multi-part questions (Haiku)"]
+        n_r2["b · Metadata filter<br/>model · RC / PC · remote · charger<br/>language · current version only"]
+        n_r3["c · Hybrid search<br/>Chroma dense + BM25 keyword index<br/>reciprocal rank fusion → top 30"]
+        n_r4["d · Rerank<br/>Bedrock rerank model → top 3–5"]
+        n_r5["e · Answer pack<br/>text + citation: URL · video ?t= · page<br/>low confidence → route to human"]
+    end
+    n_yt --> n_d_yt
+    n_aem --> n_d_aem
+    n_sp --> n_d_sp
+    n_web --> n_d_web
+    n_d_yt --> n_ebc
+    n_d_aem --> n_ebc
+    n_d_sp --> n_ebc
+    n_d_web --> n_ebc
+    n_s1 --> n_s2
+    n_s2 --> n_s3
+    n_s3 --> n_s4
+    n_s4 --> n_s5
+    n_s5 --> n_s6
+    n_s6 --> n_s7
+    n_s7 --> n_s8
+    n_s8 --> n_s9
+    n_s9 --> n_s10
+    n_ebc --> n_s1
+    n_s1 -.->|"raw copy"| n_raw
+    n_s8 -->|"upsert / delete"| n_chr
+    n_s9 -.-> n_man
+    n_r0 --> n_r1
+    n_r1 --> n_r2
+    n_r2 --> n_r3
+    n_r3 --> n_r4
+    n_r4 --> n_r5
+    n_chr -.->|"query"| n_r3
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef aws fill:#FFFFFF,stroke:#232F3E,color:#202124

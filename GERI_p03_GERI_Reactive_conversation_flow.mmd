@@ -1,0 +1,81 @@
+---
+title: "GERI Reactive · conversation workflow"
+---
+flowchart TD
+    n_n1(["Patient texts or calls the GERI number<br/>one main BSC contact"])
+    class n_n1 route
+    n_n2["① Safety screen on every message"]
+    n_d1{"Possible adverse<br/>event or crisis?"}
+    class n_d1 dec
+    n_rae["AE path<br/>complaint intake · TrackWise number<br/>ECN pre-fill (future) → GCMS · urgent Patient Care<br/>crisis → 911 / 988 guidance first"]
+    class n_rae ae
+    n_n3["② Identity check<br/>Salesforce lookup by phone number<br/>GERI asks the patient to confirm DOB"]
+    n_d2{"Phone + DOB<br/>match?"}
+    class n_d2 dec
+    n_d3{"Business<br/>hours?"}
+    class n_d3 dec
+    n_now["Forward to Patient Care<br/>to call the patient now"]
+    class n_now route
+    n_task["Salesforce task to Patient Care<br/>follow up next business day"]
+    class n_task route
+    n_n4["③ Pull Salesforce data<br/>implanted IPG · remote & charger types<br/>implant date / stage → assign persona"]
+    n_d4{"Implanted<br/>patient?"}
+    class n_d4 dec
+    n_noimp["Share BSC website +<br/>Patient Care 866-360-4747"]
+    class n_noimp route
+    n_d5{"Trial<br/>phase?"}
+    class n_d5 dec
+    n_trial["Route to field rep now<br/>via Armor (preferred) or Salesforce"]
+    class n_trial route
+    n_n5["④ Patient asks a question<br/>GERI triages: Charging · Remote control<br/>Therapy · Administrative · Something else"]
+    n_d6{"Needs a human?<br/>reprogramming · dosing<br/>parts · not in content"}
+    class n_d6 dec
+    n_human["Route to Patient Care<br/>(reprogramming: option to route<br/>to the rep via Armor)"]
+    class n_human route
+    n_n6["⑤ Troubleshoot step by step<br/>conversational, empathetic, persona-aware<br/>approved content: eIFU / handbook,<br/>website, video at the right timestamp"]
+    n_d7{"Q1: Did this<br/>resolve your issue?"}
+    class n_d7 dec
+    n_ok["Log conversation to Salesforce<br/>as Events · TrackWise no. assigned<br/>close: #quot;If you need anything,<br/>call us at 866-360-4747#quot;"]
+    class n_ok ok
+    n_noreply["No reply: re-ask after X<br/>up to 3 times → Patient Care"]
+    class n_noreply self
+    n_d8{"Q2: Would you like<br/>a call about this?"}
+    class n_d8 dec
+    n_call["Route to Patient Care<br/>Events logged · specialist follows up<br/>attaches GERI conversation<br/>future: GERI pre-fills ECN → GCMS"]
+    class n_call route
+    n_n7["Ask further questions to help<br/>(Events logged to Salesforce)"]
+    n_per["Terry Trial — trial · Spectra ETS · rechargeable · Freelink remote<br/>Olivia Other — pre-implant (not implanted)<br/>Rick Rechargeable — 30 days · WaveWriter Alpha · Freelink · charger 2<br/>Peter Primary Cell — 1 year · Precision Novi · not rechargeable · Freelink<br/>Regina Go — 90 days · WaveWriter Alpha · MySCS Go remote · charger 2"]
+    class n_per self
+    n_int["Charging — charger & implant, belt, adhesive patches, positioning /<br/>   coupling, IPG battery status, thermistor activation<br/>Remote control — overall use, buttons, home screen, RC & IPG battery<br/>Therapy — stimulation up / down / off, programs, areas, schedules<br/>Administrative — new RC / cords / puck / cradle, extended warranty<br/>   letter, MRI mode & general MRI conditionality (not patient-specific)<br/>Something else — reprogramming, dosing assistance → human"]
+    class n_int self
+    n_n1 --> n_n2
+    n_n2 --> n_d1
+    n_d1 -->|"yes"| n_rae
+    n_d1 -->|"no"| n_n3
+    n_n3 --> n_d2
+    n_d2 -->|"no"| n_d3
+    n_d3 -->|"yes"| n_now
+    n_d3 -->|"no"| n_task
+    n_d2 -->|"yes"| n_n4
+    n_n4 --> n_d4
+    n_d4 -->|"no"| n_noimp
+    n_d4 -->|"yes"| n_d5
+    n_d5 -->|"yes"| n_trial
+    n_d5 -->|"no"| n_n5
+    n_n5 --> n_d6
+    n_d6 -->|"yes"| n_human
+    n_d6 -->|"no"| n_n6
+    n_n6 --> n_d7
+    n_d7 -->|"yes"| n_ok
+    n_d7 -.->|"no reply"| n_noreply
+    n_d7 -->|"no"| n_d8
+    n_d8 -->|"yes"| n_call
+    n_d8 -->|"no"| n_n7
+    n_n7 -->|"try again"| n_n6
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef aws fill:#FFFFFF,stroke:#232F3E,color:#202124

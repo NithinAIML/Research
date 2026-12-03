@@ -1,0 +1,46 @@
+---
+title: "Identity check (Salesforce: phone + DOB)"
+---
+flowchart TD
+    n_r0(["Message passed the safety screen"])
+    class n_r0 route
+    n_r1["Look up the phone number in Salesforce<br/>ask the patient to confirm DOB"]
+    n_r2{"Patient gives<br/>a DOB?"}
+    class n_r2 dec
+    n_r2_L["Refuses: explain it protects privacy<br/>general help + 866-360-4747 (ID-09)<br/>name only → ask DOB again (ID-10)"]
+    class n_r2_L self
+    n_norm["Normalize DOB format<br/>confirm if ambiguous, e.g. 03/04 vs 04/03 (ID-02)<br/>shared phone: DOB picks the record (ID-08)"]
+    n_r4{"Phone + DOB match<br/>one patient record?"}
+    class n_r4 dec
+    n_r4_R["Identity confirmed (ID-01)<br/>→ persona (page 6)"]
+    class n_r4_R ok
+    n_att{"Attempts left?<br/>(limit set by BS)"}
+    class n_att dec
+    n_att_L["Ask again, no hint about<br/>what was wrong (ID-03)"]
+    n_r6["Stop attempts · use no patient data<br/>never reveal whether the number exists (ID-06)<br/>repeated guessing → lock + security alert (ID-13)<br/>caregiver on own phone ends here too (ID-07)"]
+    n_r7{"Business hours?<br/>(weekends and holidays<br/>count as after hours)"}
+    class n_r7 dec
+    n_r7_R["Urgent Salesforce task<br/>Patient Care calls the patient now<br/>calls are warm-transferred (ID-04)"]
+    class n_r7_R route
+    n_r8["Salesforce task: Patient Care follows up<br/>next business day (ID-05, ID-11)"]
+    class n_r8 route
+    n_r0 --> n_r1
+    n_r1 --> n_r2
+    n_r2 -->|"no"| n_r2_L
+    n_r2 -->|"yes"| n_norm
+    n_norm --> n_r4
+    n_r4 -->|"yes"| n_r4_R
+    n_r4 -->|"no"| n_att
+    n_att -->|"yes"| n_att_L
+    n_att -->|"no"| n_r6
+    n_r6 --> n_r7
+    n_r7 -->|"yes"| n_r7_R
+    n_r7 -->|"no"| n_r8
+    n_att_L -->|"retry"| n_norm
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef aws fill:#FFFFFF,stroke:#232F3E,color:#202124

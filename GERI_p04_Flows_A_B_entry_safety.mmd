@@ -1,0 +1,49 @@
+---
+title: "Entry, channel and safety gate"
+---
+flowchart TD
+    n_r0(["Patient texts or calls the GERI number<br/>(first message or returning conversation)"])
+    class n_r0 route
+    n_r1{"STOP or HELP<br/>keyword?"}
+    class n_r1 dec
+    n_r1_R["STOP: confirm opt-out, no more messages (ENT-08)<br/>HELP: what GERI does + 866-360-4747 (ENT-09)<br/>opted-out patient writes again: per policy (ENT-10)"]
+    class n_r1_R self
+    n_r2{"Spam or<br/>wrong number?"}
+    class n_r2 dec
+    n_r2_R["Spam: no engagement, no data touched (ENT-12)<br/>Wrong number: BSC website + 866-360-4747 (ENT-11)"]
+    class n_r2_R self
+    n_r3["Prepare the message<br/>merge split texts (ENT-05) · detect language (ENT-06)<br/>photo → ask to describe it (ENT-07) · voice re-prompt (ENT-13)<br/>returning: resume checkpoint (ENT-04)"]
+    n_r4["① Safety screen<br/>rules + Haiku classifier + Guardrails"]
+    n_r5{"Emergency or<br/>self-harm language?"}
+    class n_r5 dec
+    n_r5_R["911 / 988 guidance first<br/>urgent human contact, no troubleshooting<br/>(SAF-04, SAF-05)"]
+    class n_r5_R ae
+    n_r6{"Possible adverse<br/>event?"}
+    class n_r6 dec
+    n_r6_R["AE path: TrackWise number · urgent Patient Care task<br/>transcript attached · runs even before identity<br/>(SAF-01, 02, 06, 08, 09, 10)<br/>patient declines contact: record still kept (SAF-11)"]
+    class n_r6_R ae
+    n_r7{"Signal unclear?<br/>(e.g. 'it shocked me how<br/>easy that was')"}
+    class n_r7 dec
+    n_r7_R["Ask one gentle clarifying question<br/>err on the side of safety (SAF-03, SAF-07)"]
+    n_r8["Continue → identity check (page 5)"]
+    class n_r8 ok
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_R
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 --> n_r4
+    n_r4 --> n_r5
+    n_r5 -->|"yes"| n_r5_R
+    n_r5 -->|"no"| n_r6
+    n_r6 -->|"yes"| n_r6_R
+    n_r6 -->|"no"| n_r7
+    n_r7 -->|"yes"| n_r7_R
+    n_r7 -->|"no"| n_r8
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef aws fill:#FFFFFF,stroke:#232F3E,color:#202124

@@ -1,0 +1,42 @@
+---
+title: "Intent: Remote control"
+---
+flowchart TD
+    n_r0(["Triage: Remote control"])
+    class n_r0 route
+    n_r1{"Lost or broken<br/>remote?"}
+    class n_r1 dec
+    n_r1_R["Replacement → Patient Care task<br/>with the part identified (RC-08)"]
+    class n_r1_R route
+    n_r2{"Programs missing or<br/>none working?"}
+    class n_r2 dec
+    n_r2_R["Reprogramming → Patient Care or rep via Armor<br/>(BS to decide) (RC-09)"]
+    class n_r2_R route
+    n_r3["Pick content for the patient's remote<br/>Freelink or MySCS Go (RC-07)"]
+    n_r4["Sub-topic: overall use · buttons · home screen<br/>remote battery & charging · implant battery (RC-01…05)"]
+    n_r5["Step by step with approved content<br/>'Using your remote' pages and videos"]
+    n_r6{"Working?"}
+    class n_r6 dec
+    n_r6_R["→ Resolution check (page 11)"]
+    class n_r6_R ok
+    n_r7["Guided checks for 'won't connect' (RC-06)<br/>remote battery · distance · restart"]
+    n_r8["Still failing → Patient Care"]
+    class n_r8 route
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_R
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 --> n_r4
+    n_r4 --> n_r5
+    n_r5 --> n_r6
+    n_r6 -->|"yes"| n_r6_R
+    n_r6 -->|"no"| n_r7
+    n_r7 --> n_r8
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef aws fill:#FFFFFF,stroke:#232F3E,color:#202124

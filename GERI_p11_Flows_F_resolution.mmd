@@ -1,0 +1,44 @@
+---
+title: "Resolution check and close"
+---
+flowchart TD
+    n_r0(["Troubleshooting finished<br/>(patient may say #quot;thanks#quot; first: still ask Q1, RES-08)"])
+    class n_r0 route
+    n_r1{"Q1: Did this resolve<br/>your issue?"}
+    class n_r1 dec
+    n_r1_L["Close: #quot;If you need anything, call us<br/>at 866-360-4747#quot; · Events + TrackWise no.<br/>Q2 not asked (RES-01)<br/>new question → new intent (RES-09)"]
+    class n_r1_L ok
+    n_r1_R["No reply → re-ask after X, up to 3 times<br/>then Patient Care (RES-05, RES-06)"]
+    class n_r1_R self
+    n_r2{"Partly resolved?<br/>(#quot;kind of, it beeps less#quot;)"}
+    class n_r2 dec
+    n_r2_R["Offer the next approved step<br/>then ask Q1 again (RES-07)"]
+    n_r3{"Q2: Would you like<br/>a call about this?"}
+    class n_r3 dec
+    n_r3_R["Route to Patient Care: summary + transcript<br/>specialist follows up and attaches the GERI<br/>conversation · future: ECN pre-fill (RES-02)<br/>patient later says 'it works now' → note on task (RES-10)"]
+    class n_r3_R route
+    n_r4["Ask further questions / try another approach<br/>Events logged (RES-03)"]
+    n_r5{"Resolved now?"}
+    class n_r5 dec
+    n_r5_L["Close as in RES-01"]
+    class n_r5_L ok
+    n_r5_R["Offer the call again + 866-360-4747<br/>log as unresolved (RES-04)"]
+    class n_r5_R self
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_L
+    n_r1 -.->|"no reply"| n_r1_R
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 -->|"yes"| n_r3_R
+    n_r3 -->|"no"| n_r4
+    n_r4 --> n_r5
+    n_r5 -->|"yes"| n_r5_L
+    n_r5 -->|"no"| n_r5_R
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef aws fill:#FFFFFF,stroke:#232F3E,color:#202124
