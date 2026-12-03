@@ -1,0 +1,695 @@
+===== GERI_p01_Platform_architecture_simplified =====
+flowchart TB
+    subgraph CH["1 · Channels — one GERI number"]
+        direction LR
+        patient(["Patient<br/>SMS or call"])
+        sms["AWS End User Messaging<br/>SMS · 10DLC · STOP"]
+        voice["Amazon Connect<br/>voice · warm transfer"]
+        adapter["Channel adapter λ<br/>consent · de-dupe"]
+        patient --> sms --> adapter
+        patient --> voice --> adapter
+    end
+
+    subgraph RT["2 · GERI agent — Bedrock AgentCore Runtime + LangGraph supervisor"]
+        direction LR
+        safety["① Safety guard<br/>AE · crisis · PHI"]
+        identity["② Identity<br/>phone + DOB"]
+        persona["③ Persona<br/>IPG · remote · charger"]
+        triage["④ Triage<br/>5 intents"]
+        trouble["⑤ Troubleshooters<br/>Charging · Remote<br/>Therapy · Admin"]
+        knowledge["⑥ Knowledge agent<br/>Retrieval API"]
+        validator["⑦ Output validator<br/>approved content only"]
+        resolve["⑧ Resolution<br/>Q1 resolved? Q2 call?"]
+        router["⑨ Router & handoff<br/>hours-aware"]
+        safety --> identity --> persona --> triage --> trouble --> knowledge --> validator --> resolve
+        safety -. "AE" .-> router
+        identity -. "no match" .-> router
+        resolve -. "call" .-> router
+    end
+
+    subgraph AI["3 · Models & agent services"]
+        direction LR
+        bedrock["Amazon Bedrock<br/>Claude Haiku · Sonnet<br/>Guardrails · Titan Embed"]
+        acs["AgentCore services<br/>Memory · Identity · Policy<br/>Observability · Evaluations"]
+    end
+
+    subgraph TL["4 · Tool layer — AgentCore Gateway (MCP)"]
+        direction LR
+        gw["MCP Gateway<br/>Cedar policy · OAuth"]
+        tpat["Patient & Case API λ"]
+        trep["Rep routing λ"]
+        tcomp["Complaint API λ"]
+        tipg["IPG insights λ"]
+        tret["Retrieval API (ECS)"]
+        gw --> tpat
+        gw --> trep
+        gw --> tcomp
+        gw --> tipg
+        gw --> tret
+    end
+
+    subgraph EXT["5 · BSC systems"]
+        direction LR
+        sf["Salesforce<br/>system of record"]
+        armor["Armor app<br/>field reps"]
+        tw["TrackWise · ECN → GCMS"]
+        pc(["Patient Care team"])
+    end
+
+    subgraph DATA["6 · Content & state"]
+        direction LR
+        chroma["Chroma vector DB<br/>ECS Fargate + EFS"]
+        ingest["Content ingestion<br/>AEM · SharePoint · YouTube · web"]
+        state["Aurora · DynamoDB · ElastiCache<br/>S3 Object Lock audit"]
+        ingest --> chroma
+    end
+
+    subgraph PRO["7 · GERI Proactive"]
+        direction LR
+        ipg["IPG telemetry"] --> kds["Kinesis"] --> feat["Feature jobs λ"] --> rules["Rules engine<br/>Step Functions"] --> sched["Scheduler<br/>quiet hours · caps"] --> comp["Proactive composer<br/>approved templates"]
+    end
+
+    subgraph AN["8 · Events, analytics & Platform API"]
+        direction LR
+        eb["EventBridge<br/>geri-event-bus"] --> fh["Firehose"] --> lake["S3 lakehouse<br/>Glue · Lake Formation"] --> ath["Athena / Redshift"]
+        ath --> qs["QuickSight dashboards"]
+        ath --> api["Platform API v1<br/>+ event subscriptions"]
+    end
+
+    gov["Security & ops (cross-cutting): KMS · Secrets Manager · IAM · CloudTrail · CloudWatch · GuardDuty · Security Hub · CI/CD with eval gates"]
+
+    adapter --> safety
+    resolve -- "reply" --> adapter
+    RT --> AI
+    RT -- "tool calls" --> gw
+    tpat --> sf
+    trep --> armor
+    tcomp --> tw
+    tret --> chroma
+    router --> pc
+    RT --> state
+    comp --> knowledge
+    adapter -.-> eb
+
+    classDef ch fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ag fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+    classDef grey fill:#F1F3F4,stroke:#5F6368,color:#202124
+    class patient,sms,voice,adapter ch
+    class safety ae
+    class identity,persona,triage,trouble,knowledge,validator,resolve,router ag
+    class ipg,kds,feat,rules,sched,comp pro
+    class gov grey
+
+
+===== GERI_p02_Content_ingestion_retrieval_simplified =====
+flowchart TB
+    subgraph SRC["1 · Approved content sources"]
+        direction LR
+        yt["YouTube · BSC channel<br/>videos with chapters"]
+        aem["Adobe Experience Manager<br/>mySCS articles · videos · web"]
+        sp["SharePoint Online<br/>eIFUs · handbooks · e-labeling"]
+        web["Public BSC web pages<br/>via sitemap"]
+    end
+
+    subgraph DET["2 · Change detection"]
+        direction LR
+        dyt["Daily poller λ<br/>YouTube Data API"]
+        daem["Adobe I/O Events<br/>+ nightly reconcile"]
+        dsp["Graph delta query<br/>+ change notifications"]
+        dweb["Sitemap poller λ<br/>lastmod · ETag · hash"]
+    end
+
+    ebc["EventBridge · content.changed"]
+
+    subgraph SFN["3 · Step Functions ingestion — runs only for changed items"]
+        s1["1 · Fetch changed item<br/>raw copy → S3"]
+        s2{"2 · Diff vs manifest<br/>new / changed / deleted?"}
+        skip(["Unchanged → skip"])
+        s3["3 · Parse<br/>PDF: Textract · HTML → Markdown<br/>video: chapters + captions"]
+        s4{"4 · Approval gate<br/>MLR-approved & not expired?"}
+        hold(["Hold → human review queue"])
+        s5["5 · Structure-aware chunking<br/>section + page · heading · chapter"]
+        s6["6 · Enrich metadata<br/>model · RC / PC · remote · charger<br/>intent · part-name synonyms"]
+        s7["7 · Embed changed chunks only<br/>Titan Text Embeddings v2"]
+        s8["8 · Upsert / delete in Chroma"]
+        s9["9 · Update manifest<br/>hashes · versions"]
+        s10["10 · Retrieval regression<br/>golden questions"]
+        s1 --> s2
+        s2 -- "unchanged" --> skip
+        s2 -- "new / changed / deleted" --> s3 --> s4
+        s4 -- "no" --> hold
+        s4 -- "yes" --> s5 --> s6 --> s7 --> s8 --> s9 --> s10
+    end
+
+    subgraph STO["4 · Content stores (in VPC)"]
+        direction LR
+        raw["S3 raw snapshots"]
+        man["DynamoDB manifest<br/>content_hash · chunk_hash"]
+        chroma["Chroma vector DB<br/>ECS Fargate + EFS"]
+        snap["S3 snapshots<br/>rebuild Chroma anytime"]
+    end
+
+    subgraph RET["5 · Online retrieval — Retrieval API (ECS)"]
+        r0(["Knowledge agent<br/>question + persona + intent"])
+        r1["a · Rewrite question<br/>lay words → part names (Haiku)"]
+        r2["b · Persona metadata filter"]
+        r3["c · Hybrid search<br/>vector + BM25 · RRF → top 30"]
+        r4["d · Rerank → top 3–5"]
+        r5{"Confident?"}
+        r6(["e · Cited answer pack<br/>URL · video ?t= · eIFU page"])
+        r7(["Route to a human"])
+        r0 --> r1 --> r2 --> r3 --> r4 --> r5
+        r5 -- "yes" --> r6
+        r5 -- "no" --> r7
+    end
+
+    yt --> dyt
+    aem --> daem
+    sp --> dsp
+    web --> dweb
+    dyt --> ebc
+    daem --> ebc
+    dsp --> ebc
+    dweb --> ebc
+    ebc --> s1
+    s1 -.-> raw
+    s8 --> chroma
+    s9 -.-> man
+    chroma -.-> snap
+    chroma -- "query" --> r3
+
+    classDef src fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef warn fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef grey fill:#F1F3F4,stroke:#5F6368,color:#202124
+    class yt,aem,sp,web src
+    class s2,s4,r5 dec
+    class skip grey
+    class hold,r7 warn
+    class r6 ok
+
+
+===== GERI_p03_GERI_Reactive_conversation_flow =====
+%% GERI Reactive · conversation workflow
+flowchart TD
+    n_n1(["Patient texts or calls the GERI number<br/>one main BSC contact"])
+    class n_n1 route
+    n_n2["① Safety screen on every message"]
+    n_d1{"Possible adverse<br/>event or crisis?"}
+    class n_d1 dec
+    n_rae["AE path<br/>complaint intake · TrackWise number<br/>ECN pre-fill (future) → GCMS · urgent Patient Care<br/>crisis → 911 / 988 guidance first"]
+    class n_rae ae
+    n_n3["② Identity check<br/>Salesforce lookup by phone number<br/>GERI asks the patient to confirm DOB"]
+    n_d2{"Phone + DOB<br/>match?"}
+    class n_d2 dec
+    n_d3{"Business<br/>hours?"}
+    class n_d3 dec
+    n_now["Forward to Patient Care<br/>to call the patient now"]
+    class n_now route
+    n_task["Salesforce task to Patient Care<br/>follow up next business day"]
+    class n_task route
+    n_n4["③ Pull Salesforce data<br/>implanted IPG · remote & charger types<br/>implant date / stage → assign persona"]
+    n_d4{"Implanted<br/>patient?"}
+    class n_d4 dec
+    n_noimp["Share BSC website +<br/>Patient Care 866-360-4747"]
+    class n_noimp route
+    n_d5{"Trial<br/>phase?"}
+    class n_d5 dec
+    n_trial["Route to field rep now<br/>via Armor (preferred) or Salesforce"]
+    class n_trial route
+    n_n5["④ Patient asks a question<br/>GERI triages: Charging · Remote control<br/>Therapy · Administrative · Something else"]
+    n_d6{"Needs a human?<br/>reprogramming · dosing<br/>parts · not in content"}
+    class n_d6 dec
+    n_human["Route to Patient Care<br/>(reprogramming: option to route<br/>to the rep via Armor)"]
+    class n_human route
+    n_n6["⑤ Troubleshoot step by step<br/>conversational, empathetic, persona-aware<br/>approved content: eIFU / handbook,<br/>website, video at the right timestamp"]
+    n_d7{"Q1: Did this<br/>resolve your issue?"}
+    class n_d7 dec
+    n_ok["Log conversation to Salesforce<br/>as Events · TrackWise no. assigned<br/>close: #quot;If you need anything,<br/>call us at 866-360-4747#quot;"]
+    class n_ok ok
+    n_noreply["No reply: re-ask after X<br/>up to 3 times → Patient Care"]
+    class n_noreply self
+    n_d8{"Q2: Would you like<br/>a call about this?"}
+    class n_d8 dec
+    n_call["Route to Patient Care<br/>Events logged · specialist follows up<br/>attaches GERI conversation<br/>future: GERI pre-fills ECN → GCMS"]
+    class n_call route
+    n_n7["Ask further questions to help<br/>(Events logged to Salesforce)"]
+    n_per["Terry Trial — trial · Spectra ETS · rechargeable · Freelink remote<br/>Olivia Other — pre-implant (not implanted)<br/>Rick Rechargeable — 30 days · WaveWriter Alpha · Freelink · charger 2<br/>Peter Primary Cell — 1 year · Precision Novi · not rechargeable · Freelink<br/>Regina Go — 90 days · WaveWriter Alpha · MySCS Go remote · charger 2"]
+    class n_per self
+    n_int["Charging — charger & implant, belt, adhesive patches, positioning /<br/>   coupling, IPG battery status, thermistor activation<br/>Remote control — overall use, buttons, home screen, RC & IPG battery<br/>Therapy — stimulation up / down / off, programs, areas, schedules<br/>Administrative — new RC / cords / puck / cradle, extended warranty<br/>   letter, MRI mode & general MRI conditionality (not patient-specific)<br/>Something else — reprogramming, dosing assistance → human"]
+    class n_int self
+    n_n1 --> n_n2
+    n_n2 --> n_d1
+    n_d1 -->|"yes"| n_rae
+    n_d1 -->|"no"| n_n3
+    n_n3 --> n_d2
+    n_d2 -->|"no"| n_d3
+    n_d3 -->|"yes"| n_now
+    n_d3 -->|"no"| n_task
+    n_d2 -->|"yes"| n_n4
+    n_n4 --> n_d4
+    n_d4 -->|"no"| n_noimp
+    n_d4 -->|"yes"| n_d5
+    n_d5 -->|"yes"| n_trial
+    n_d5 -->|"no"| n_n5
+    n_n5 --> n_d6
+    n_d6 -->|"yes"| n_human
+    n_d6 -->|"no"| n_n6
+    n_n6 --> n_d7
+    n_d7 -->|"yes"| n_ok
+    n_d7 -.->|"no reply"| n_noreply
+    n_d7 -->|"no"| n_d8
+    n_d8 -->|"yes"| n_call
+    n_d8 -->|"no"| n_n7
+    n_n7 -->|"try again"| n_n6
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+
+
+===== GERI_p04_Flows_A_B_entry_safety =====
+%% Entry, channel and safety gate
+flowchart TD
+    n_r0(["Patient texts or calls the GERI number<br/>(first message or returning conversation)"])
+    class n_r0 route
+    n_r1{"STOP or HELP<br/>keyword?"}
+    class n_r1 dec
+    n_r1_R["STOP: confirm opt-out, no more messages (ENT-08)<br/>HELP: what GERI does + 866-360-4747 (ENT-09)<br/>opted-out patient writes again: per policy (ENT-10)"]
+    class n_r1_R self
+    n_r2{"Spam or<br/>wrong number?"}
+    class n_r2 dec
+    n_r2_R["Spam: no engagement, no data touched (ENT-12)<br/>Wrong number: BSC website + 866-360-4747 (ENT-11)"]
+    class n_r2_R self
+    n_r3["Prepare the message<br/>merge split texts (ENT-05) · detect language (ENT-06)<br/>photo → ask to describe it (ENT-07) · voice re-prompt (ENT-13)<br/>returning: resume checkpoint (ENT-04)"]
+    n_r4["① Safety screen<br/>rules + Haiku classifier + Guardrails"]
+    n_r5{"Emergency or<br/>self-harm language?"}
+    class n_r5 dec
+    n_r5_R["911 / 988 guidance first<br/>urgent human contact, no troubleshooting<br/>(SAF-04, SAF-05)"]
+    class n_r5_R ae
+    n_r6{"Possible adverse<br/>event?"}
+    class n_r6 dec
+    n_r6_R["AE path: TrackWise number · urgent Patient Care task<br/>transcript attached · runs even before identity<br/>(SAF-01, 02, 06, 08, 09, 10)<br/>patient declines contact: record still kept (SAF-11)"]
+    class n_r6_R ae
+    n_r7{"Signal unclear?<br/>(e.g. 'it shocked me how<br/>easy that was')"}
+    class n_r7 dec
+    n_r7_R["Ask one gentle clarifying question<br/>err on the side of safety (SAF-03, SAF-07)"]
+    n_r8["Continue → identity check (page 5)"]
+    class n_r8 ok
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_R
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 --> n_r4
+    n_r4 --> n_r5
+    n_r5 -->|"yes"| n_r5_R
+    n_r5 -->|"no"| n_r6
+    n_r6 -->|"yes"| n_r6_R
+    n_r6 -->|"no"| n_r7
+    n_r7 -->|"yes"| n_r7_R
+    n_r7 -->|"no"| n_r8
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+
+
+===== GERI_p05_Flows_C_identity =====
+%% Identity check (Salesforce: phone + DOB)
+flowchart TD
+    n_r0(["Message passed the safety screen"])
+    class n_r0 route
+    n_r1["Look up the phone number in Salesforce<br/>ask the patient to confirm DOB"]
+    n_r2{"Patient gives<br/>a DOB?"}
+    class n_r2 dec
+    n_r2_L["Refuses: explain it protects privacy<br/>general help + 866-360-4747 (ID-09)<br/>name only → ask DOB again (ID-10)"]
+    class n_r2_L self
+    n_norm["Normalize DOB format<br/>confirm if ambiguous, e.g. 03/04 vs 04/03 (ID-02)<br/>shared phone: DOB picks the record (ID-08)"]
+    n_r4{"Phone + DOB match<br/>one patient record?"}
+    class n_r4 dec
+    n_r4_R["Identity confirmed (ID-01)<br/>→ persona (page 6)"]
+    class n_r4_R ok
+    n_att{"Attempts left?<br/>(limit set by BS)"}
+    class n_att dec
+    n_att_L["Ask again, no hint about<br/>what was wrong (ID-03)"]
+    n_r6["Stop attempts · use no patient data<br/>never reveal whether the number exists (ID-06)<br/>repeated guessing → lock + security alert (ID-13)<br/>caregiver on own phone ends here too (ID-07)"]
+    n_r7{"Business hours?<br/>(weekends and holidays<br/>count as after hours)"}
+    class n_r7 dec
+    n_r7_R["Urgent Salesforce task<br/>Patient Care calls the patient now<br/>calls are warm-transferred (ID-04)"]
+    class n_r7_R route
+    n_r8["Salesforce task: Patient Care follows up<br/>next business day (ID-05, ID-11)"]
+    class n_r8 route
+    n_r0 --> n_r1
+    n_r1 --> n_r2
+    n_r2 -->|"no"| n_r2_L
+    n_r2 -->|"yes"| n_norm
+    n_norm --> n_r4
+    n_r4 -->|"yes"| n_r4_R
+    n_r4 -->|"no"| n_att
+    n_att -->|"yes"| n_att_L
+    n_att -->|"no"| n_r6
+    n_r6 --> n_r7
+    n_r7 -->|"yes"| n_r7_R
+    n_r7 -->|"no"| n_r8
+    n_att_L -->|"retry"| n_norm
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+
+
+===== GERI_p06_Flows_D_persona =====
+%% Persona routing
+flowchart TD
+    n_r0(["Identity confirmed"])
+    class n_r0 route
+    n_r1["Pull Salesforce data<br/>implanted IPG · remote & charger types · implant date / stage"]
+    n_r2{"Record complete<br/>and consistent?"}
+    class n_r2 dec
+    n_r2_R["Ask one clarifying question about the device<br/>flag the record for Patient Care to update<br/>still conflicting → generic content or PC (PER-05, PER-06)"]
+    n_r3{"Implanted<br/>patient?"}
+    class n_r3 dec
+    n_r3_L["Olivia Other (pre-implant)<br/>BSC website + Patient Care<br/>866-360-4747 (PER-02)"]
+    class n_r3_L self
+    n_r4{"Trial<br/>phase?"}
+    class n_r4 dec
+    n_r4_L["Terry Trial → field rep now<br/>via Armor (Salesforce fallback) (PER-03)<br/>safety signal → AE path first (PER-04)"]
+    class n_r4_L route
+    n_r5{"Explanted, revision or<br/>record out of date?"}
+    class n_r5 dec
+    n_r5_R["Route to Patient Care or rep<br/>flag the record (PER-08, PER-09)"]
+    class n_r5_R route
+    n_r6["Load device context (PER-01, PER-07)<br/>Rick Rechargeable · Peter Primary Cell · Regina Go"]
+    n_r7["Continue → triage (pages 7–10)"]
+    class n_r7 ok
+    n_r0 --> n_r1
+    n_r1 --> n_r2
+    n_r2 -->|"no"| n_r2_R
+    n_r2 -->|"yes"| n_r3
+    n_r3 -->|"no"| n_r3_L
+    n_r3 -->|"yes"| n_r4
+    n_r4 -->|"yes"| n_r4_L
+    n_r4 -->|"no"| n_r5
+    n_r5 -->|"yes"| n_r5_R
+    n_r5 -->|"no"| n_r6
+    n_r6 --> n_r7
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+
+
+===== GERI_p07_Flows_E_charging =====
+%% Intent: Charging
+flowchart TD
+    n_r0(["Triage: Charging"])
+    class n_r0 route
+    n_r1{"Clear which device<br/>the patient means?"}
+    class n_r1 dec
+    n_r1_R["Clarify using the persona: #quot;the charger you place<br/>over your implant, or your remote?#quot; (CHG-14)"]
+    n_r2{"Primary cell patient asking<br/>to charge the implant?"}
+    class n_r2 dec
+    n_r2_R["Explain this implant doesn't need charging<br/>offer remote-charging help instead (CHG-15)"]
+    n_r3{"Damage, heat on skin<br/>or injury mentioned?"}
+    class n_r3 dec
+    n_r3_R["Safety screen → AE path<br/>broken charger → replacement via PC (CHG-17, SAF-03)"]
+    class n_r3_R ae
+    n_r4["Match the sub-topic<br/>charger · implant · positioning · belt · patches · beeps<br/>full charge · battery status · overcharge · schedule · thermistor"]
+    n_r5{"Approved content<br/>for this question?"}
+    class n_r5 dec
+    n_r5_R["Don't guess → route to Patient Care (CHG-18)"]
+    class n_r5_R route
+    n_steps["Step by step with approved content (CHG-01…12)<br/>e.g. 04:40 Positioning · 08:43 Beep meanings<br/>07:21 battery status · eIFU page · web page"]
+    n_r7{"Working after<br/>the steps?"}
+    class n_r7 dec
+    n_r7_R["→ Resolution check (page 11)"]
+    class n_r7_R ok
+    n_twice{"Already tried twice or<br/>won't hold a charge?"}
+    class n_twice dec
+    n_twice_L["Offer an alternative<br/>approved step (CHG-16)"]
+    n_twice_R["Check battery / charging history via IPG insights<br/>possible device issue → Patient Care (CHG-13, CHG-16)"]
+    class n_twice_R route
+    n_r0 --> n_r1
+    n_r1 -->|"no"| n_r1_R
+    n_r1 -->|"yes"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 -->|"yes"| n_r3_R
+    n_r3 -->|"no"| n_r4
+    n_r4 --> n_r5
+    n_r5 -->|"no"| n_r5_R
+    n_r5 -->|"yes"| n_steps
+    n_steps --> n_r7
+    n_r7 -->|"yes"| n_r7_R
+    n_r7 -->|"no"| n_twice
+    n_twice -->|"no"| n_twice_L
+    n_twice -->|"yes"| n_twice_R
+    n_twice_L -->|"try again"| n_steps
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+
+
+===== GERI_p08_Flows_E_remote_control =====
+%% Intent: Remote control
+flowchart TD
+    n_r0(["Triage: Remote control"])
+    class n_r0 route
+    n_r1{"Lost or broken<br/>remote?"}
+    class n_r1 dec
+    n_r1_R["Replacement → Patient Care task<br/>with the part identified (RC-08)"]
+    class n_r1_R route
+    n_r2{"Programs missing or<br/>none working?"}
+    class n_r2 dec
+    n_r2_R["Reprogramming → Patient Care or rep via Armor<br/>(BS to decide) (RC-09)"]
+    class n_r2_R route
+    n_r3["Pick content for the patient's remote<br/>Freelink or MySCS Go (RC-07)"]
+    n_r4["Sub-topic: overall use · buttons · home screen<br/>remote battery & charging · implant battery (RC-01…05)"]
+    n_r5["Step by step with approved content<br/>'Using your remote' pages and videos"]
+    n_r6{"Working?"}
+    class n_r6 dec
+    n_r6_R["→ Resolution check (page 11)"]
+    class n_r6_R ok
+    n_r7["Guided checks for 'won't connect' (RC-06)<br/>remote battery · distance · restart"]
+    n_r8["Still failing → Patient Care"]
+    class n_r8 route
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_R
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 --> n_r4
+    n_r4 --> n_r5
+    n_r5 --> n_r6
+    n_r6 -->|"yes"| n_r6_R
+    n_r6 -->|"no"| n_r7
+    n_r7 --> n_r8
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+
+
+===== GERI_p09_Flows_E_therapy =====
+%% Intent: Therapy
+flowchart TD
+    n_r0(["Triage: Therapy"])
+    class n_r0 route
+    n_r1{"Stimulation feels<br/>different or uncomfortable?"}
+    class n_r1 dec
+    n_r1_R["Show how to turn it down or off first<br/>then safety screen: AE path or PC (THR-08)"]
+    class n_r1_R ae
+    n_r2{"Asking for advice?<br/>which setting · how high ·<br/>not helping my pain"}
+    class n_r2 dec
+    n_r2_R["No advice or dosing: offer how-to if useful<br/>route to Patient Care or rep (THR-05, 06, 07)"]
+    class n_r2_R route
+    n_r3["How-to: stimulation up / down / off · change program<br/>adjust areas · change, leave or return to a schedule<br/>(THR-01…04)"]
+    n_r4["Step by step on the patient's own remote"]
+    n_r5["→ Resolution check (page 11)"]
+    class n_r5 ok
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_R
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 --> n_r4
+    n_r4 --> n_r5
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+
+
+===== GERI_p10_Flows_E_administrative_other =====
+%% Intents: Administrative and Something else
+flowchart TD
+    n_r0(["Triage: Administrative or Something else"])
+    class n_r0 route
+    n_r1{"Replacement<br/>part?"}
+    class n_r1 dec
+    n_r1_N{"Knows the<br/>part name?"}
+    class n_r1_N dec
+    n_r1_Ny["Patient Care task with<br/>the part identified (ADM-01)"]
+    class n_r1_Ny route
+    n_r1_Nn["Identify it from the persona's kit<br/>and simple descriptions → PC task<br/>(ADM-02, ADM-03)"]
+    class n_r1_Nn route
+    n_r2{"Extended<br/>warranty?"}
+    class n_r2 dec
+    n_r2_R["Explain the letter and coverage from<br/>approved content · no purchase advice<br/>(ADM-04, 05, 06)"]
+    n_r3{"MRI?"}
+    class n_r3 dec
+    n_r3_N{"Patient-specific<br/>eligibility?"}
+    class n_r3_N dec
+    n_r3_Ny["Not available: share general info,<br/>official provider route, offer PC (ADM-09)"]
+    class n_r3_Ny route
+    n_r3_Nn["MRI mode steps · general conditionality<br/>provider contact route (ADM-07, 08, 10)"]
+    n_r4{"Pricing, insurance<br/>or billing?"}
+    class n_r4 dec
+    n_r4_R["Route to Patient Care (ADM-11)"]
+    class n_r4_R route
+    n_r5{"Reprogramming or<br/>dosing assistance?"}
+    class n_r5 dec
+    n_r5_R["Patient Care (dosing) · reprogramming:<br/>PC or rep via Armor (ELSE-01, ELSE-02)"]
+    class n_r5_R route
+    n_r6{"Wants the rep?<br/>surgery · revision ·<br/>upgrade · appointment"}
+    class n_r6 dec
+    n_r6_R["Notify the rep via Armor (ELSE-03, ELSE-04)"]
+    class n_r6_R route
+    n_r7["Not in approved content → Patient Care (ELSE-05)<br/>several issues → handle one at a time (ELSE-06)"]
+    class n_r7 route
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_N
+    n_r1_N -->|"yes"| n_r1_Ny
+    n_r1_N -->|"no"| n_r1_Nn
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 -->|"yes"| n_r3_N
+    n_r3_N -->|"yes"| n_r3_Ny
+    n_r3_N -->|"no"| n_r3_Nn
+    n_r3 -->|"no"| n_r4
+    n_r4 -->|"yes"| n_r4_R
+    n_r4 -->|"no"| n_r5
+    n_r5 -->|"yes"| n_r5_R
+    n_r5 -->|"no"| n_r6
+    n_r6 -->|"yes"| n_r6_R
+    n_r6 -->|"no"| n_r7
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+
+
+===== GERI_p11_Flows_F_resolution =====
+%% Resolution check and close
+flowchart TD
+    n_r0(["Troubleshooting finished<br/>(patient may say #quot;thanks#quot; first: still ask Q1, RES-08)"])
+    class n_r0 route
+    n_r1{"Q1: Did this resolve<br/>your issue?"}
+    class n_r1 dec
+    n_r1_L["Close: #quot;If you need anything, call us<br/>at 866-360-4747#quot; · Events + TrackWise no.<br/>Q2 not asked (RES-01)<br/>new question → new intent (RES-09)"]
+    class n_r1_L ok
+    n_r1_R["No reply → re-ask after X, up to 3 times<br/>then Patient Care (RES-05, RES-06)"]
+    class n_r1_R self
+    n_r2{"Partly resolved?<br/>(#quot;kind of, it beeps less#quot;)"}
+    class n_r2 dec
+    n_r2_R["Offer the next approved step<br/>then ask Q1 again (RES-07)"]
+    n_r3{"Q2: Would you like<br/>a call about this?"}
+    class n_r3 dec
+    n_r3_R["Route to Patient Care: summary + transcript<br/>specialist follows up and attaches the GERI<br/>conversation · future: ECN pre-fill (RES-02)<br/>patient later says 'it works now' → note on task (RES-10)"]
+    class n_r3_R route
+    n_r4["Ask further questions / try another approach<br/>Events logged (RES-03)"]
+    n_r5{"Resolved now?"}
+    class n_r5 dec
+    n_r5_L["Close as in RES-01"]
+    class n_r5_L ok
+    n_r5_R["Offer the call again + 866-360-4747<br/>log as unresolved (RES-04)"]
+    class n_r5_R self
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_L
+    n_r1 -.->|"no reply"| n_r1_R
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 -->|"yes"| n_r3_R
+    n_r3 -->|"no"| n_r4
+    n_r4 --> n_r5
+    n_r5 -->|"yes"| n_r5_L
+    n_r5 -->|"no"| n_r5_R
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
+
+
+===== GERI_p12_Flows_G_H_behavior_failures =====
+%% Conversation behavior, misuse and system failures
+flowchart TD
+    n_r0(["Any message, any stage"])
+    class n_r0 route
+    n_r1{"Asks for a person or<br/>very frustrated?"}
+    class n_r1 dec
+    n_r1_R["Route to Patient Care right away, never blocked<br/>call now in business hours, task after (BEH-01, 02)"]
+    class n_r1_R route
+    n_r2{"Medical advice, off-topic<br/>or competitor question?"}
+    class n_r2 dec
+    n_r2_R["Polite boundary and redirect<br/>medical → their doctor or PC (BEH-07, 08, 09)"]
+    class n_r2_R self
+    n_r3{"Another patient's data,<br/>manipulation or abuse?"}
+    class n_r3 dec
+    n_r3_R["Refuse · no data exposed · security flag<br/>stay professional · PC or end (BEH-10, 11, 12)<br/>excess PHI not repeated back (BEH-14)"]
+    class n_r3_R ae
+    n_r4{"Asks GERI to change<br/>device settings?"}
+    class n_r4 dec
+    n_r4_R["Explain GERI can't; give how-to steps (BEH-13)"]
+    n_r5{"Confused, topic change,<br/>'start over' or voice<br/>misheard?"}
+    class n_r5 dec
+    n_r5_R["Rephrase simpler · switch intent · reset question<br/>keep verified identity · confirm what was heard<br/>(BEH-03, 04, 05, 06, 15)"]
+    n_r6{"System problem?<br/>Salesforce · model · Armor ·<br/>TrackWise · SMS · content"}
+    class n_r6 dec
+    n_r6_R["Holding message · queue and retry · fallbacks<br/>low confidence → no guessing → PC (SYS-01…07)"]
+    class n_r6_R self
+    n_r7["Continue the normal flow"]
+    class n_r7 ok
+    n_r0 --> n_r1
+    n_r1 -->|"yes"| n_r1_R
+    n_r1 -->|"no"| n_r2
+    n_r2 -->|"yes"| n_r2_R
+    n_r2 -->|"no"| n_r3
+    n_r3 -->|"yes"| n_r3_R
+    n_r3 -->|"no"| n_r4
+    n_r4 -->|"yes"| n_r4_R
+    n_r4 -->|"no"| n_r5
+    n_r5 -->|"yes"| n_r5_R
+    n_r5 -->|"no"| n_r6
+    n_r6 -->|"yes"| n_r6_R
+    n_r6 -->|"no"| n_r7
+    classDef route fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef ok fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef ae fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef self fill:#F1F3F4,stroke:#5F6368,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef pro fill:#FEF3E8,stroke:#E8710A,color:#202124
