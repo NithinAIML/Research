@@ -1,0 +1,479 @@
+flowchart TB
+    subgraph S1["1 · Approved content sources"]
+        direction LR
+        aem["Adobe Experience Manager<br/>mySCS articles · web pages"]
+        sp["SharePoint Online<br/>eIFUs · handbooks · e-labeling"]
+        yt["YouTube · BSC channel<br/>videos · chapters · captions"]
+        web["Public BSC websites<br/>sitemap crawl"]
+    end
+
+    subgraph S2["2 · Change detection & orchestration"]
+        direction LR
+        det["Change detectors<br/>Adobe I/O Events · Graph delta<br/>YouTube Data API poller · sitemap poller"]
+        eb["EventBridge<br/>content.changed"]
+        sfn["Step Functions<br/>ingestion workflow per item"]
+        det --> eb --> sfn
+    end
+
+    subgraph S3["3 · Fetch, diff & parse"]
+        direction LR
+        fetch["Fetch item<br/>raw copy → S3 raw"]
+        diff{"Diff vs manifest<br/>content_hash changed?"}
+        skip(["Unchanged → skip"])
+        parse["Layout-aware parsing<br/>PDF: Textract layout + tables<br/>HTML → Markdown · video: transcript + chapters"]
+        dom["Normalized document model<br/>sections · steps · tables · warnings<br/>figures · page numbers · timestamps"]
+        gate{"MLR approved<br/>& not expired?"}
+        hold(["Hold → content owner review"])
+        fetch --> diff
+        diff -- "no" --> skip
+        diff -- "yes" --> parse --> dom --> gate
+        gate -- "no" --> hold
+    end
+
+    subgraph S4["4 · Adaptive agentic chunking (agents on Bedrock)"]
+        profiler["Document Profiler agent · Claude Haiku<br/>doc type · structure density · audience persona<br/>has procedures / tables / warnings · language"]
+        router{"Chunking strategy router<br/>(per section, not per document)"}
+        c1["Procedure-aware<br/>keep numbered steps together<br/>attach warnings & cautions"]
+        c2["Hierarchical sections<br/>parent section → child chunks"]
+        c3["Table-aware<br/>row groups + repeated header"]
+        c4["Video chapter / time window<br/>chapter or 30–60 s + start ?t="]
+        c5["Semantic boundary<br/>embedding-similarity breakpoints<br/>for free prose"]
+        c6["FAQ / Q&A pairs<br/>question + answer kept whole"]
+        criticA["Chunk Critic agent · Claude Sonnet<br/>self-contained? broken step?<br/>orphan warning? size in token band?"]
+        critic{"Quality pass?"}
+        fix["Re-split / merge · max 2 passes<br/>still failing → human review queue"]
+        enrich["Contextual enrichment agent<br/>context header: doc · section path · device<br/>hypothetical patient questions<br/>lay-term synonyms (puck → charger)<br/>persona · intent · safety tags"]
+        profiler --> router
+        router --> c1
+        router --> c2
+        router --> c3
+        router --> c4
+        router --> c5
+        router --> c6
+        c1 --> criticA
+        c2 --> criticA
+        c3 --> criticA
+        c4 --> criticA
+        c5 --> criticA
+        c6 --> criticA
+        criticA --> critic
+        critic -- "fail" --> fix --> criticA
+        critic -- "pass" --> enrich
+    end
+
+    subgraph S5["5 · Multi-representation indexing (changed chunk_hash only)"]
+        direction LR
+        emb["Titan Text Embeddings v2<br/>only new / changed chunks"]
+        chroma["Chroma collections<br/>child chunks · question vectors · summaries"]
+        bm25["BM25 keyword index<br/>part names · error codes"]
+        parent["Parent store (S3 + DynamoDB)<br/>full sections & procedures"]
+        kg["Knowledge graph update<br/>Device · Part · Procedure · Video · Page"]
+        emb --> chroma
+    end
+
+    subgraph S6["6 · Quality, governance & feedback"]
+        direction LR
+        man["DynamoDB manifest<br/>doc + chunk hashes · versions · strategy used"]
+        eval["Retrieval regression<br/>golden questions per persona"]
+        hitl(["Human review queue<br/>low-confidence chunks or tags"])
+        opt["Chunk Optimizer agent<br/>reads retrieval telemetry:<br/>low scores · handoffs · thumbs-down<br/>→ re-chunk request to EventBridge"]
+        man --> eval --> opt
+        eval -. "regression fails" .-> hitl
+    end
+
+    aem --> det
+    sp --> det
+    yt --> det
+    web --> det
+    sfn --> fetch
+    gate -- "yes" --> profiler
+    enrich --> emb
+    enrich --> bm25
+    enrich --> parent
+    enrich --> kg
+    chroma --> man
+
+    classDef src fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef agent fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef store fill:#F3E8FD,stroke:#8E24AA,color:#202124
+    classDef warn fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef strat fill:#FFFFFF,stroke:#188038,color:#202124
+    class aem,sp,yt,web src
+    class profiler,criticA,enrich,opt agent
+    class diff,gate,router,critic dec
+    class chroma,bm25,parent,kg,man store
+    class hold,hitl warn
+    class c1,c2,c3,c4,c5,c6 strat
+
+
+#######################################################################
+
+Adaptive agentic retrieval pipeline
+
+flowchart TB
+    subgraph R1["1 · Request context (from the GERI orchestrator)"]
+        direction LR
+        q(["Patient question<br/>+ last turns of conversation"])
+        ctx["Persona context<br/>IPG model · RC / PC · remote · charger<br/>trial / implanted · language"]
+        intent["Triage output<br/>intent · sub-intent · urgency"]
+    end
+
+    cache{"Semantic cache hit?<br/>ElastiCache · same persona + intent"}
+    hit(["Return cached cited answer pack"])
+
+    subgraph R2["2 · Query understanding agent · Claude Haiku"]
+        direction LR
+        rw["Rewrite & resolve<br/>coreference from history<br/>lay terms → part names (puck → charger)"]
+        dec["Decompose<br/>multi-part question → sub-questions"]
+        cls["Classify complexity<br/>none · simple · procedural<br/>multi-hop · ambiguous · out-of-scope"]
+        rw --> dec --> cls
+    end
+
+    route{"Adaptive retrieval router"}
+    r_none["No retrieval<br/>greeting · thanks · clarifying reply"]
+    r_oos["Out of scope / advice / dosing<br/>→ boundary reply + handoff"]
+    r_amb["Ambiguous device or symptom<br/>→ ask one clarifying question"]
+    r_simple["Single-shot hybrid<br/>top-k small"]
+    r_proc["Procedural<br/>child hit → expand to full parent procedure"]
+    r_multi["Iterative multi-hop<br/>retrieve per sub-question · merge evidence"]
+
+    subgraph R3["3 · Retrieval executors"]
+        direction LR
+        filt["Metadata pre-filter<br/>persona fit · approved · current version<br/>language · not expired"]
+        dense["Dense search<br/>Chroma child chunks"]
+        qvec["Question-vector search<br/>hypothetical questions index"]
+        sparse["BM25 keyword<br/>part names · error codes · beeps"]
+        kgq["Knowledge graph lookup<br/>Device → Part → Procedure → Video"]
+        filt --> dense
+        filt --> qvec
+        filt --> sparse
+        filt --> kgq
+    end
+
+    subgraph R4["4 · Fuse, rerank & expand"]
+        direction LR
+        rrf["Reciprocal rank fusion<br/>top 30"]
+        rr["Bedrock rerank model<br/>top 3–5"]
+        exp["Context expansion<br/>child → parent section · video ?t= start<br/>eIFU page · neighbouring warning"]
+        rrf --> rr --> exp
+    end
+
+    subgraph R5["5 · Corrective loop (agentic)"]
+        grade["Evidence Grader agent · Claude Haiku<br/>per chunk: relevant / partial / irrelevant<br/>is the evidence sufficient for this persona?"]
+        suff{"Sufficient?"}
+        loopn{"Retries left?<br/>(max 2)"}
+        reform["Reformulate & widen<br/>new synonyms · relax non-safety filters<br/>switch strategy (e.g. simple → multi-hop)"]
+        gap["Low confidence → no guessing<br/>route to Patient Care<br/>log content gap for content owners"]
+        grade --> suff
+        suff -- "no" --> loopn
+        loopn -- "yes" --> reform
+        loopn -- "no" --> gap
+    end
+
+    subgraph R6["6 · Grounded generation & verification"]
+        compose["Answer Composer · Claude Sonnet<br/>step by step · persona-aware wording<br/>SMS-length · one step at a time · citations"]
+        verify["Verifier<br/>groundedness: every claim ↔ chunk<br/>approved-content check · Bedrock Guardrails"]
+        ok{"Passes?"}
+        regen["Regenerate once<br/>with verifier feedback"]
+        fallback["Safe fallback reply<br/>+ route to Patient Care"]
+        out(["Cited answer pack<br/>text · URL · video ?t= · eIFU page<br/>confidence score"])
+        compose --> verify --> ok
+        ok -- "yes" --> out
+        ok -- "no, first time" --> regen --> verify
+        ok -- "no, again" --> fallback
+    end
+
+    subgraph R7["7 · Learning loop"]
+        direction LR
+        tele["Retrieval telemetry<br/>scores · strategy used · latency<br/>Q1 resolved? · handoffs"]
+        evals["AgentCore Evaluations<br/>relevance · faithfulness · persona fit"]
+        tune["Tune router thresholds & k<br/>feed Chunk Optimizer (re-chunk weak docs)"]
+        tele --> evals --> tune
+    end
+
+    q --> cache
+    ctx --> cache
+    intent --> cache
+    cache -- "yes" --> hit
+    cache -- "no" --> rw
+    cls --> route
+    route --> r_none
+    route --> r_oos
+    route --> r_amb
+    route --> r_simple
+    route --> r_proc
+    route --> r_multi
+    r_simple --> filt
+    r_proc --> filt
+    r_multi --> filt
+    dense --> rrf
+    qvec --> rrf
+    sparse --> rrf
+    kgq --> rrf
+    exp --> grade
+    reform --> filt
+    suff -- "yes" --> compose
+    out --> tele
+
+    classDef in fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef agent fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef store fill:#F3E8FD,stroke:#8E24AA,color:#202124
+    classDef warn fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef strat fill:#FFFFFF,stroke:#188038,color:#202124
+    class q,ctx,intent in
+    class rw,dec,cls,grade,compose,verify agent
+    class cache,route,suff,loopn,ok dec
+    class dense,qvec,sparse,kgq store
+    class r_oos,gap,fallback warn
+    class r_none,r_amb,r_simple,r_proc,r_multi strat
+
+#########################################################################
+
+MCP with graph constraint reasonoing
+
+
+flowchart TB
+    subgraph G1["1 · MCP clients (GERI agents)"]
+        direction LR
+        planner["Planner agent"]
+        executor["Executor agent"]
+        know["Knowledge agent"]
+        pro["Proactive composer"]
+    end
+
+    subgraph G2["2 · Graph-constrained reasoning engine (runs before any tool call)"]
+        link["Entity linker<br/>maps question & plan terms → graph nodes<br/>'my charger' → Charger · 'my rep' → Rep"]
+        path["Path planner (openCypher on Neptune)<br/>find tool chains that produce the needed entity<br/>from entities already known in the session"]
+        cons{"Constraint checker<br/>preconditions met?<br/>identity verified · consent · persona<br/>PHI scope · rate limits · business hours"}
+        deny["Rejected plan step<br/>→ ask for missing info or replan<br/>never call an unreachable or forbidden tool"]
+        cedar{"AgentCore Policy (Cedar)<br/>this agent may call this tool<br/>for this patient?"}
+        link --> path --> cons
+        cons -- "no" --> deny
+        cons -- "yes" --> cedar
+        cedar -- "deny" --> deny
+    end
+
+    subgraph G3["3 · Data-source knowledge graph · Amazon Neptune"]
+        direction LR
+        onto["Ontology layer<br/>Patient · IPG · Remote · Charger · Case<br/>Task · Event · Complaint · Rep · Content · Part"]
+        cap["Capability layer<br/>MCP tool → reads / writes entity<br/>inputs · outputs · side effects"]
+        rules["Constraint layer<br/>preconditions · PHI field tags<br/>SLAs · allowed hours · owners"]
+        lin["Lineage layer<br/>entity ← source system · field · freshness"]
+    end
+
+    subgraph G4["4 · MCP layer · AgentCore Gateway"]
+        gw["AgentCore Gateway (MCP endpoint)<br/>tool registry · JSON schemas · OAuth via AgentCore Identity<br/>semantic tool search · per-call audit"]
+    end
+
+    subgraph G5["5 · MCP servers (one per data source)"]
+        direction LR
+        m1["Salesforce MCP<br/>patient · device · case<br/>task · Events"]
+        m2["Armor MCP<br/>rep lookup · notify rep"]
+        m3["TrackWise MCP<br/>complaint · ECN pre-fill"]
+        m4["IPG Insights MCP<br/>battery · charge history<br/>stimulation OFF · impedance"]
+        m5["Content Retrieval MCP<br/>adaptive retrieval API"]
+        m6["SunMed MCP<br/>supplies · orders"]
+        m7["Analytics MCP<br/>Athena · read-only, de-identified"]
+        m8["New source MCP<br/>RDS · Aurora · any future API"]
+    end
+
+    subgraph G6["6 · Systems of record"]
+        direction LR
+        sf["Salesforce"]
+        armor["Armor"]
+        tw["TrackWise → GCMS"]
+        ipg["IPG telemetry platform"]
+        chroma["Chroma + parent store + KG"]
+        sun["SunMed"]
+        lake["S3 lakehouse"]
+        rds["Amazon RDS / others"]
+    end
+
+    subgraph G7["7 · Grounding of results"]
+        facts["Session fact graph<br/>tool results stored as typed facts<br/>with provenance: source · field · timestamp"]
+        ground{"Answer grounding verifier<br/>every claim traces to a fact path?"}
+        ans(["Grounded facts → agent reasoning & reply"])
+        nog["Unsupported claim removed<br/>or step replanned"]
+        facts --> ground
+        ground -- "yes" --> ans
+        ground -- "no" --> nog
+    end
+
+    subgraph G8["8 · Source onboarding (keeps the graph current)"]
+        direction LR
+        disc["Discovery crawler<br/>MCP tools/list · Salesforce describe<br/>Glue catalog · RDS information_schema"]
+        ob["Ontology Builder agent · Claude Sonnet<br/>proposes entity & capability mappings<br/>tags PHI fields"]
+        stew(["Data steward review<br/>approve → publish to graph"])
+        disc --> ob --> stew
+    end
+
+    planner --> link
+    executor --> link
+    know --> link
+    pro --> link
+    path <-. "query" .-> onto
+    path <-. "query" .-> cap
+    cons <-. "query" .-> rules
+    cedar -- "allow" --> gw
+    gw --> m1
+    gw --> m2
+    gw --> m3
+    gw --> m4
+    gw --> m5
+    gw --> m6
+    gw --> m7
+    gw --> m8
+    m1 --> sf
+    m2 --> armor
+    m3 --> tw
+    m4 --> ipg
+    m5 --> chroma
+    m6 --> sun
+    m7 --> lake
+    m8 --> rds
+    gw -- "tool results" --> facts
+    lin -. "provenance" .-> facts
+    stew -. "publish" .-> onto
+
+    classDef agent fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef kgc fill:#F3E8FD,stroke:#8E24AA,color:#202124
+    classDef mcp fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef warn fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef sys fill:#FFFFFF,stroke:#5F6368,color:#202124
+    class planner,executor,know,pro,ob agent
+    class cons,cedar,ground dec
+    class onto,cap,rules,lin,facts kgc
+    class gw,m1,m2,m3,m4,m5,m6,m7,m8 mcp
+    class deny,nog warn
+    class sf,armor,tw,ipg,chroma,sun,lake,rds sys
+
+
+#########################################################################
+
+Agent Orchestration, Planning and Execution
+
+flowchart TB
+    subgraph O1["1 · Triggers"]
+        direction LR
+        rin(["Reactive: patient SMS / call<br/>via channel adapter"])
+        pin(["Proactive: IPG insight trigger<br/>via rules engine + scheduler"])
+        tin(["Timers: no-reply re-ask<br/>EventBridge Scheduler"])
+    end
+
+    subgraph O2["2 · Orchestrator · LangGraph supervisor on AgentCore Runtime (microVM per session)"]
+        direction LR
+        sup["Supervisor state machine<br/>routes between agents · owns the plan state"]
+        st["State & checkpoints<br/>Aurora PostgreSQL · resume after any step"]
+        mem["AgentCore Memory<br/>short-term turns · long-term patient facts"]
+        sup <--> st
+        sup <--> mem
+    end
+
+    subgraph O3["3 · Guard agents (always run first, can pre-empt everything)"]
+        direction LR
+        safe{"Safety agent · Haiku + Guardrails<br/>AE · crisis · PHI"}
+        ide{"Identity agent<br/>phone + DOB via MCP"}
+        per["Persona agent<br/>device · remote · charger · stage"]
+        safe -- "clear" --> ide
+        ide -- "verified" --> per
+    end
+
+    subgraph O4["4 · Problem understanding"]
+        und["Problem Understanding agent · Sonnet<br/>builds a problem frame:<br/>intent · sub-intent · device · symptoms<br/>urgency · constraints · missing facts"]
+        slots{"Enough facts<br/>to plan?"}
+        clar["Clarify: interrupt()<br/>ask the patient one question<br/>resume from checkpoint on reply"]
+        und --> slots
+        slots -- "no" --> clar --> und
+    end
+
+    subgraph O5["5 · Planning"]
+        plan["Planner agent · Claude Sonnet<br/>creates a step plan (DAG):<br/>tool steps · knowledge steps<br/>patient-interaction steps · handoff steps"]
+        play["Approved playbooks<br/>per intent (charging, remote,<br/>therapy how-to, admin)"]
+        gcr["Graph-constrained MCP planner<br/>only reachable & permitted tools"]
+        pval{"Plan validator<br/>allowed actions only?<br/>no dosing · no settings changes<br/>no unapproved content"}
+        play --> plan
+        gcr <--> plan
+        plan --> pval
+    end
+
+    subgraph O6["6 · Execution"]
+        exe["Executor agent<br/>runs plan steps in order<br/>parallel when independent"]
+        subgraph W["Specialist workers"]
+            direction LR
+            w1["Charging"]
+            w2["Remote control"]
+            w3["Therapy how-to"]
+            w4["Administrative"]
+            w5["Complaint intake<br/>TrackWise · ECN"]
+            w6["Router & handoff<br/>Patient Care · Armor"]
+        end
+        tools["Tool steps → AgentCore Gateway (MCP)"]
+        kn["Knowledge steps → adaptive retrieval"]
+        talk["Patient steps → send one step<br/>interrupt() · wait for reply"]
+        exe --> W
+        W --> tools
+        W --> kn
+        W --> talk
+    end
+
+    subgraph O7["7 · Reflection & re-planning"]
+        refl{"Reflector / critic agent<br/>step result matches expected?"}
+        replan{"Re-plans left?<br/>(max 2)"}
+        esc["Escalate → Patient Care<br/>summary + transcript"]
+        refl -- "no" --> replan
+        replan -- "no" --> esc
+    end
+
+    subgraph O8["8 · Respond, resolve & record"]
+        comp["Response composer<br/>persona-aware · SMS length"]
+        oval{"Output validator<br/>grounded · approved · Guardrails"}
+        res["Resolution manager<br/>Q1 resolved? Q2 call?<br/>no-reply timers"]
+        log["Salesforce Events + TrackWise no.<br/>EventBridge: plan.created · step.executed<br/>handoff.created · resolution.recorded"]
+        comp --> oval
+        oval -- "pass" --> res --> log
+    end
+
+    subgraph O9["Cross-cutting"]
+        direction LR
+        obs["AgentCore Observability<br/>OTel trace per agent & step"]
+        ev["AgentCore Evaluations<br/>plan quality · tool accuracy · faithfulness"]
+        pol["AgentCore Policy (Cedar)<br/>+ Identity (OAuth to tools)"]
+    end
+
+    rin --> sup
+    pin --> sup
+    tin --> sup
+    sup --> safe
+    safe -- "AE / crisis" --> w5
+    ide -. "not verified → hours-aware handoff" .-> w6
+    per --> und
+    slots -- "yes" --> plan
+    pval -- "fix" --> plan
+    pval -- "ok" --> exe
+    tools --> refl
+    kn --> refl
+    talk --> refl
+    refl -- "yes" --> comp
+    replan -- "yes" --> plan
+    oval -- "fail" --> comp
+    log -.-> obs
+
+    classDef trig fill:#E8F0FE,stroke:#1A73E8,color:#202124
+    classDef agent fill:#E6F4EA,stroke:#188038,color:#202124
+    classDef dec fill:#FEF7E0,stroke:#B06000,color:#202124
+    classDef store fill:#F3E8FD,stroke:#8E24AA,color:#202124
+    classDef warn fill:#FDECEA,stroke:#D93025,color:#202124
+    classDef work fill:#FFFFFF,stroke:#188038,color:#202124
+    class rin,pin,tin trig
+    class sup,per,und,plan,exe,comp,res agent
+    class safe,ide,slots,pval,refl,replan,oval dec
+    class st,mem,play,gcr,log store
+    class esc warn
+    class w1,w2,w3,w4,w5,w6 work
+
+
+######################################################################
+
